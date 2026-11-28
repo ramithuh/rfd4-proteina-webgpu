@@ -2245,7 +2245,15 @@ ${zInitAda ? `@group(0) @binding(4) var<storage, read> wLnBins: array<vec4<f32>>
 @group(0) @binding(5) var<storage, read> gb: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read> zStatic: array<${zt}>;
 @group(0) @binding(7) var<storage, read> seqF: array<f32>;
-fn sigm4(v: vec4<f32>) -> vec4<f32> { return vec4<f32>(1.0) / (vec4<f32>(1.0) + exp(-v)); }` : ''}
+fn sigm4(v: vec4<f32>) -> vec4<f32> { return vec4<f32>(1.0) / (vec4<f32>(1.0) + exp(-v)); }
+// torch.bucketize(d, limits) over the 29 limits 0.1 + 2.9 * l / 28: closed-form guess \`g\`, then an exact test of limits g..g+2.
+// Per-invocation on purpose: NVIDIA's Vulkan compiler (580.159.03, GB10) pairs the offset derived from a second
+// \`r32MaxU\` call with the first call's result, so rows 1..3 of each 4-row group read row 0's bin weights.
+fn caDistBin(d: f32) -> u32 {
+  let g = clamp(u32(clamp((d - 0.1) * (28.0 / 2.9), 0.0, 28.0)), 1u, 28u) - 1u;
+  let lim = vec3<f32>(0.1) + (2.9 * vec3<f32>(f32(g), f32(g + 1u), f32(g + 2u))) / 28.0;
+  return g + u32(lim.x < d) + u32(lim.y < d) + u32(g < 27u && lim.z < d);
+}` : ''}
 ${outZc ? `@group(0) @binding(4) var<storage, read> wZc: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> zc: array<${zcF16 ? 'vec2<u32>' : 'vec4<f32>'}>;` : ''}
 ${zcF16 || zF16 ? `fn pack4f16(v: vec4<f32>) -> vec2<u32> {
@@ -2264,8 +2272,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   let lane = li % 32u;
   let rBase = flat * 32u + sg * 4u;
   let live = rBase < p.rows;
-  ${zInitAda ? `let lim = 0.1 + (2.9 * f32(lane)) / 28.0;
-  ${[0, 1, 2, 3].map((k) => `let row_${k} = min(rBase + ${k}u, p.rows - 1u);
+  ${zInitAda ? `${[0, 1, 2, 3].map((k) => `let row_${k} = min(rBase + ${k}u, p.rows - 1u);
   let rIdx_${k} = p.r0 + row_${k};
   let ri_${k} = (rIdx_${k} / p.n) * p.seqStride;
   let rj_${k} = (rIdx_${k} % p.n) * p.seqStride;
@@ -2273,7 +2280,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
   let dy_${k} = seqF[ri_${k} + 1u] - seqF[rj_${k} + 1u];
   let dz_${k} = seqF[ri_${k} + 2u] - seqF[rj_${k} + 2u];
   let dist_${k} = sqrt(dx_${k} * dx_${k} + dy_${k} * dy_${k} + dz_${k} * dz_${k});
-  let bin_${k} = r32MaxU(select(0u, lane + 1u, lane < 29u && lim < dist_${k}));
+  let bin_${k} = caDistBin(dist_${k});
   let binOff_${k} = (1u + bin_${k}) * 96u + lane;
   let zb_${k} = rIdx_${k} * 96u + lane;
   var z0_${k} = ${zF16 ? `unpack4(zStatic[zb_${k}])` : `zStatic[zb_${k}]`} + wLnBins[binOff_${k}];
