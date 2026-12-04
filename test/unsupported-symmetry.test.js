@@ -11,6 +11,7 @@ const unsupported = /Symmetry-constrained design is not supported/;
 test('CIF symmetry settings are rejected before the editor or model can discard them', () => {
   for (const field of [
     '_annotation_sym-id_0_system.val0 C3',
+    '_annotation_SYM-ID_0_system.val0 C3',
     'loop_\n_annotation_sym-frames_0_system.val0\n1',
     'loop_\n_atom_site.sym_transform_id\n0',
   ]) {
